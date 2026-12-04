@@ -130,8 +130,8 @@ int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
     struct key_data data = { 0 };
     OSSL_CORE_BIO *cbio = NULL;
     BIO *bio = NULL;
-    char type[128], *allocated_query = NULL;
-    const char *query;
+    char oid_name[128], *allocated_query = NULL;
+    const char *type, *query;
     size_t consumed = 0;
     int decoded;
     void *provctx;
@@ -140,15 +140,19 @@ int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
     if (len == 0 || len > INT_MAX)
         goto end;
     nid = OBJ_obj2nid(alg->algorithm);
-    n = OBJ_obj2txt(type, sizeof(type), alg->algorithm, 1);
-    if (n <= 0 || (size_t)n >= sizeof(type))
-        goto end;
+    type = nid == NID_undef ? NULL : OBJ_nid2sn(nid);
+    if (type == NULL) {
+        n = OBJ_obj2txt(oid_name, sizeof(oid_name), alg->algorithm, 1);
+        if (n <= 0 || (size_t)n >= sizeof(oid_name))
+            goto end;
+        type = oid_name;
+    }
 #ifndef OPENSSL_NO_EC
     if (nid == NID_X9_62_id_ecPublicKey && ossl_x509_algor_is_sm2(alg))
-        OPENSSL_strlcpy(type, "SM2", sizeof(type));
+        type = "SM2";
 #endif
     if (selection == EVP_PKEY_PUBLIC_KEY && nid == NID_rsaesOaep)
-        OPENSSL_strlcpy(type, "RSA", sizeof(type));
+        type = "RSA";
     if (strcmp(structure, "SubjectPublicKeyInfo") == 0)
         query = "input=der,structure=SubjectPublicKeyInfo";
     else if (strcmp(structure, "PrivateKeyInfo") == 0)

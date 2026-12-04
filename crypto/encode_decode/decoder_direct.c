@@ -21,6 +21,7 @@
 #include "crypto/evp.h"
 #include "crypto/x509.h"
 #include "internal/bio.h"
+#include "internal/decoder_input.h"
 #include "encoder_local.h"
 
 /**
@@ -135,9 +136,11 @@ static int no_password(ossl_unused char *pass, ossl_unused size_t size,
     return 0;
 }
 
-int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
+/** @brief Decode a complete container with optional inspected-payload hints. */
+static int try_decode(OSSL_LIB_CTX *libctx, const char *propq,
     const X509_ALGOR *alg, const unsigned char *der, size_t len,
-    int selection, const char *structure, const char *keytype, EVP_PKEY **out)
+    int selection, const char *structure, const char *keytype, EVP_PKEY **out,
+    size_t payload_offset, size_t payload_length)
 {
     struct key_data data = { 0 };
     OSSL_CORE_BIO *cbio = NULL;
@@ -205,13 +208,33 @@ int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
         ret = 0;
         goto end;
     }
-    if (propq != NULL && data.decoder->set_ctx_params != NULL) {
-        OSSL_PARAM params[2];
+    if (data.decoder->set_ctx_params != NULL) {
+        OSSL_PARAM params[4];
+        OSSL_DECODER_PAYLOAD payload = { payload_offset, payload_length };
+        const OSSL_PARAM *settable = NULL, *range;
+        size_t nparams = 0;
 
-        params[0] = OSSL_PARAM_construct_utf8_string(OSSL_DECODER_PARAM_PROPERTIES,
-            (char *)propq, 0);
-        params[1] = OSSL_PARAM_construct_end();
-        if (!data.decoder->set_ctx_params(data.decoderctx, params))
+        if (propq != NULL)
+            params[nparams++] = OSSL_PARAM_construct_utf8_string(
+                OSSL_DECODER_PARAM_PROPERTIES, (char *)propq, 0);
+        if (payload_length != 0 && data.decoder->decode_data != NULL
+            && data.decoder->settable_ctx_params != NULL)
+            settable = data.decoder->settable_ctx_params(provctx);
+        if (settable != NULL
+            && (range = OSSL_PARAM_locate_const(settable, OSSL_DECODER_PARAM_PAYLOAD)) != NULL
+            && range->data_type == OSSL_PARAM_OCTET_STRING) {
+            params[nparams++] = OSSL_PARAM_construct_octet_string(
+                OSSL_DECODER_PARAM_PAYLOAD, &payload, sizeof(payload));
+        } else if (settable != NULL
+            && OSSL_PARAM_locate_const(settable, OSSL_DECODER_PARAM_PAYLOAD_OFFSET) != NULL
+            && OSSL_PARAM_locate_const(settable, OSSL_DECODER_PARAM_PAYLOAD_LENGTH) != NULL) {
+            params[nparams++] = OSSL_PARAM_construct_size_t(
+                OSSL_DECODER_PARAM_PAYLOAD_OFFSET, &payload_offset);
+            params[nparams++] = OSSL_PARAM_construct_size_t(
+                OSSL_DECODER_PARAM_PAYLOAD_LENGTH, &payload_length);
+        }
+        params[nparams] = OSSL_PARAM_construct_end();
+        if (nparams != 0 && !data.decoder->set_ctx_params(data.decoderctx, params))
             goto end;
     }
     if (data.decoder->decode_data != NULL) {
@@ -255,6 +278,14 @@ end:
         ERR_clear_last_mark();
     }
     return ret;
+}
+
+int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
+    const X509_ALGOR *alg, const unsigned char *der, size_t len,
+    int selection, const char *structure, const char *keytype, EVP_PKEY **out)
+{
+    return try_decode(libctx, propq, alg, der, len, selection, structure,
+        keytype, out, 0, 0);
 }
 
 /**
@@ -327,6 +358,8 @@ struct algorithm_identifier {
 struct key_container {
     enum container_storage storage; /**< Active data member and cleanup method. */
     const X509_ALGOR *alg; /**< AlgorithmIdentifier from the active data member; not freed separately. */
+    const unsigned char *key_bytes; /**< Encoded key bytes within the input. */
+    size_t key_len; /**< Number of encoded key bytes. */
     union {
         struct algorithm_identifier algorithm_identifier; /**< Algorithm OID and parameters. */
         PKCS8_PRIV_KEY_INFO *pkcs8; /**< Owned template-decoded private-key container. */
@@ -536,6 +569,8 @@ static int inspect_algorithm_identifier(const struct key_envelope *envelope,
         }
         algorithm_identifier->alg.parameter = &algorithm_identifier->parameter;
     }
+    container->key_bytes = payload;
+    container->key_len = (size_t)(payloadend - payload);
     container->storage = STORAGE_ALGORITHM_IDENTIFIER;
     container->alg = &algorithm_identifier->alg;
     return 1;
@@ -751,6 +786,7 @@ static int read_der(EVP_PKEY **out, const unsigned char **in, long len,
     struct key_envelope envelope;
     EVP_PKEY *key = NULL;
     long total;
+    size_t payload_offset = 0, payload_length = 0;
     int ret = OSSL_DECODER_DIRECT_FALLBACK, marked;
 
     if (in == NULL || *in == NULL || len <= 0 || len > INT_MAX)
@@ -767,10 +803,19 @@ static int read_der(EVP_PKEY **out, const unsigned char **in, long len,
     ret = 0;
     if (!inspect(*in, &envelope, &container))
         goto end;
-    ret = ossl_decoder_try_decode_direct(libctx, propq, container.alg, *in, total,
+    /* Reuse simple RSA framing only when no algorithm restrictions are lost. */
+    if (kind == CONTAINER_SPKI
+        && container.storage == STORAGE_ALGORITHM_IDENTIFIER
+        && OBJ_obj2nid(container.alg->algorithm) == EVP_PKEY_RSA
+        && (container.alg->parameter == NULL
+            || container.alg->parameter->type == V_ASN1_NULL)) {
+        payload_offset = (size_t)(container.key_bytes - *in);
+        payload_length = container.key_len;
+    }
+    ret = try_decode(libctx, propq, container.alg, *in, total,
         kind == CONTAINER_SPKI ? EVP_PKEY_PUBLIC_KEY : EVP_PKEY_KEYPAIR,
         kind == CONTAINER_SPKI ? "SubjectPublicKeyInfo" : "PrivateKeyInfo",
-        keytype, &key);
+        keytype, &key, payload_offset, payload_length);
     if (ret == 1) {
         EVP_PKEY_free(*out);
         *out = key;

@@ -568,6 +568,9 @@ my %params = (
     'OSSL_ENCODER_PARAM_SAVE_PARAMETERS' =>  "save-parameters",# integer
 
     'OSSL_DECODER_PARAM_PROPERTIES' =>       '*OSSL_ALG_PARAM_PROPERTIES',
+    'OSSL_DECODER_PARAM_PAYLOAD' =>          "openssl.payload",       # octet_string
+    'OSSL_DECODER_PARAM_PAYLOAD_OFFSET' =>   "openssl.payload-offset",# size_t
+    'OSSL_DECODER_PARAM_PAYLOAD_LENGTH' =>   "openssl.payload-length",# size_t
 
 # Passphrase callback parameters
     'OSSL_PASSPHRASE_PARAM_INFO' =>          "info",

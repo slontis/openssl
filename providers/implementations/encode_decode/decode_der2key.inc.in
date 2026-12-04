@@ -12,5 +12,10 @@ use OpenSSL::paramnames qw(produce_param_decoder);
 -}
 
 {- produce_param_decoder('der2key_set_ctx_params',
-                         (['OSSL_DECODER_PARAM_PROPERTIES', 'propq', 'utf8_string'],
+                         (['OSSL_DECODER_PARAM_PAYLOAD', 'payload', 'octet_string'],
+                          ['OSSL_DECODER_PARAM_PAYLOAD_OFFSET', 'payload_offset',
+                           'size_t', 'duplicate:first'],
+                          ['OSSL_DECODER_PARAM_PAYLOAD_LENGTH', 'payload_length',
+                           'size_t', 'duplicate:first'],
+                          ['OSSL_DECODER_PARAM_PROPERTIES', 'propq', 'utf8_string'],
                          )); -}

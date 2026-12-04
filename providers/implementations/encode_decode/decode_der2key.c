@@ -27,6 +27,7 @@
 #include <openssl/x509.h>
 #include <openssl/proverr.h>
 #include <openssl/asn1t.h>
+#include "internal/decoder_input.h"
 #include "internal/cryptlib.h" /* ossl_assert() */
 #include "crypto/dh.h"
 #include "crypto/dsa.h"
@@ -126,6 +127,7 @@ struct der2key_ctx_st {
     const struct keytype_desc_st *desc;
     /* The selection that is passed to der2key_decode() */
     int selection;
+    size_t payload_offset, payload_length; /* One-shot buffer input hints. */
     /* Flag used to signal that a failure is fatal */
     unsigned int flag_fatal : 1;
 };
@@ -178,20 +180,47 @@ static const OSSL_PARAM *der2key_settable_ctx_params(ossl_unused void *provctx)
     return der2key_set_ctx_params_list;
 }
 
+/**
+ * @brief Read properties and the optional one-shot payload hint in one pass.
+ *
+ * Unknown parameters are ignored. As before, the first payload offset/length
+ * wins, while repeated properties are rejected. Failed updates clear hints.
+ */
 static int der2key_set_ctx_params(void *vctx, const OSSL_PARAM params[])
 {
     struct der2key_ctx_st *ctx = vctx;
     struct der2key_set_ctx_params_st p;
+    OSSL_DECODER_PAYLOAD payload;
+    size_t payload_offset = 0, payload_length = 0;
     char *str;
 
-    if (ctx == NULL || !der2key_set_ctx_params_decoder(params, &p))
+    if (ctx == NULL)
         return 0;
-
+    ctx->payload_offset = ctx->payload_length = 0;
+    if (!der2key_set_ctx_params_decoder(params, &p))
+        return 0;
+    if ((p.payload_offset == NULL) != (p.payload_length == NULL)
+        || (p.payload_offset != NULL
+            && (!OSSL_PARAM_get_size_t(p.payload_offset, &payload_offset)
+                || !OSSL_PARAM_get_size_t(p.payload_length, &payload_length))))
+        return 0;
+    if (p.payload != NULL) {
+        if (p.payload_offset != NULL || p.payload_length != NULL
+            || p.payload->data_type != OSSL_PARAM_OCTET_STRING
+            || p.payload->data == NULL || p.payload->data_size != sizeof(payload)) {
+            ERR_raise(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT);
+            return 0;
+        }
+        memcpy(&payload, p.payload->data, sizeof(payload));
+        payload_offset = payload.offset;
+        payload_length = payload.length;
+    }
     str = ctx->propq;
     if (p.propq != NULL
         && !OSSL_PARAM_get_utf8_string(p.propq, &str, sizeof(ctx->propq)))
         return 0;
-
+    ctx->payload_offset = payload_offset;
+    ctx->payload_length = payload_length;
     return 1;
 }
 
@@ -390,6 +419,9 @@ static int der2key_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     OSSL_CALLBACK *data_cb, void *data_cbarg,
     OSSL_PASSPHRASE_CALLBACK *pw_cb, void *pw_cbarg)
 {
+    struct der2key_ctx_st *ctx = vctx;
+
+    ctx->payload_offset = ctx->payload_length = 0;
     return der2key_decode_input(vctx, cin, NULL, 0, NULL, selection,
         data_cb, data_cbarg, pw_cb, pw_cbarg);
 }
@@ -413,17 +445,22 @@ static int der2key_decode_data(void *vctx, const unsigned char *data,
     OSSL_CALLBACK *data_cb, void *data_cbarg,
     OSSL_PASSPHRASE_CALLBACK *pw_cb, void *pw_cbarg)
 {
+    struct der2key_ctx_st *ctx = vctx;
     int ret;
 
-    if (consumed == NULL)
+    if (consumed == NULL) {
+        ctx->payload_offset = ctx->payload_length = 0;
         return 0;
+    }
     *consumed = 0;
     if (data == NULL || datalen > LONG_MAX) {
+        ctx->payload_offset = ctx->payload_length = 0;
         ERR_raise(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT);
         return 0;
     }
     ret = der2key_decode_input(vctx, NULL, data, (long)datalen, consumed,
         selection, data_cb, data_cbarg, pw_cb, pw_cbarg);
+    ctx->payload_offset = ctx->payload_length = 0;
     if (!ret)
         *consumed = 0;
     return ret;
@@ -1012,6 +1049,23 @@ static void *rsa_d2i_PUBKEY(const unsigned char **der, long der_len,
     RSA *rsa = NULL;
     int encoded_len, nid;
 
+    /* Core has inspected this ordinary rsaEncryption SPKI already. Only
+     * complete payload consumption replaces template processing; unusual
+     * accepted encodings retain the full-container decoder below.
+     */
+    if (ctx->desc->evp_type == EVP_PKEY_RSA
+        && ctx->payload_offset <= (size_t)der_len
+        && ctx->payload_length != 0
+        && ctx->payload_length == (size_t)der_len - ctx->payload_offset) {
+        encoded = *der + ctx->payload_offset;
+        rsa = d2i_RSAPublicKey(NULL, &encoded, (long)ctx->payload_length);
+        if (rsa != NULL && encoded == *der + der_len) {
+            *der += der_len;
+            return rsa;
+        }
+        RSA_free(rsa);
+        rsa = NULL;
+    }
     pubkey = ossl_d2i_X509_PUBKEY_INTERNAL(&next, der_len,
         PROV_LIBCTX_OF(ctx->provctx), ctx->propq);
     if (pubkey == NULL

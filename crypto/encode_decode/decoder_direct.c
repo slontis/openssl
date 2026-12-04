@@ -237,7 +237,7 @@ end:
     if (ret == 1 || ret == OSSL_DECODER_DIRECT_FALLBACK) {
         if (marked)
             ERR_pop_to_mark();
-        else
+        else if (ERR_peek_error() != 0)
             ERR_clear_error();
     } else if (marked) {
         ERR_clear_last_mark();
@@ -546,12 +546,13 @@ static int inspect(const unsigned char *der,
 
     key_container_clear(container);
     if (inspect_algorithm_identifier(envelope, container)) {
-        ERR_clear_last_mark();
+        if (marked)
+            ERR_clear_last_mark();
         return 1;
     }
     if (marked)
         ERR_pop_to_mark();
-    else
+    else if (ERR_peek_error() != 0)
         ERR_clear_error();
     return inspect_d2i(der, (long)(envelope->end - der), envelope->kind, container);
 }
@@ -594,7 +595,7 @@ static int pem_gets(BIO *bio, char *buf, int size)
             reader->gets_mode = -1;
             if (marked)
                 ERR_pop_to_mark();
-            else
+            else if (ERR_peek_error() != 0)
                 ERR_clear_error();
         } else {
             if (reader->gets_mode == 0)
@@ -719,7 +720,7 @@ end:
     if (ret == 1 || ret == OSSL_DECODER_DIRECT_FALLBACK) {
         if (marked)
             ERR_pop_to_mark();
-        else
+        else if (ERR_peek_error() != 0)
             ERR_clear_error();
     } else {
         ERR_raise(ERR_LIB_EVP, EVP_R_DECODE_ERROR);
@@ -770,7 +771,7 @@ end:
     if (ret == 1 || ret == OSSL_DECODER_DIRECT_FALLBACK) {
         if (marked)
             ERR_pop_to_mark();
-        else
+        else if (ERR_peek_error() != 0)
             ERR_clear_error();
     } else if (marked) {
         ERR_clear_last_mark();

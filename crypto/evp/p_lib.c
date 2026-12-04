@@ -1544,21 +1544,13 @@ static void find_ameth(const char *name, void *data)
 {
     const char **str = data;
 
-    /*
-     * The error messages from pkey_set_type() are uninteresting here,
-     * and misleading.
-     */
-    ERR_set_mark();
-
-    if (pkey_set_type(NULL, EVP_PKEY_NONE, name, (int)strlen(name),
-            NULL)) {
+    /* A non-matching alias is normal; do not construct and discard an error. */
+    if (evp_pkey_asn1_find_str(name, (int)strlen(name)) != NULL) {
         if (str[0] == NULL)
             str[0] = name;
         else if (str[1] == NULL)
             str[1] = name;
     }
-
-    ERR_pop_to_mark();
 }
 #endif
 

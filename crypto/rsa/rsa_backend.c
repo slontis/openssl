@@ -268,44 +268,60 @@ static int rsa_set_multi_key_bn(OSSL_PARAM_BLD *bld,
 int ossl_rsa_todata_parsed(RSA *rsa, OSSL_PARAM_BLD *bld,
     const RSA_PARAMS *p, int include_private)
 {
-    int ret = 0;
+    int ret = 0, i;
     const BIGNUM *rsa_d = NULL, *rsa_n = NULL, *rsa_e = NULL;
-    STACK_OF(BIGNUM_const) *factors = sk_BIGNUM_const_new_null();
-    STACK_OF(BIGNUM_const) *exps = sk_BIGNUM_const_new_null();
-    STACK_OF(BIGNUM_const) *coeffs = sk_BIGNUM_const_new_null();
+    STACK_OF(BIGNUM_const) *factors = NULL;
+    STACK_OF(BIGNUM_const) *exps = NULL;
+    STACK_OF(BIGNUM_const) *coeffs = NULL;
 
-    if (rsa == NULL || (bld == NULL && p == NULL)
-        || factors == NULL || exps == NULL || coeffs == NULL)
+    if (rsa == NULL || (bld == NULL && p == NULL))
         goto err;
 
     RSA_get0_key(rsa, &rsa_n, &rsa_e, &rsa_d);
-    ossl_rsa_get0_all_params(rsa, factors, exps, coeffs);
-
     if (!ossl_param_build_set_bn(bld, p == NULL ? NULL : p->n,
             OSSL_PKEY_PARAM_rsa_n, rsa_n)
         || !ossl_param_build_set_bn(bld, p == NULL ? NULL : p->e,
             OSSL_PKEY_PARAM_rsa_e, rsa_e))
         goto err;
 
-    /* Check private key data integrity */
-    if (include_private && rsa_d != NULL) {
+    if (!include_private || rsa_d == NULL)
+        goto end;
+    if (!ossl_param_build_set_bn(bld, p == NULL ? NULL : p->d,
+            OSSL_PKEY_PARAM_rsa_d, rsa_d))
+        goto err;
 
-        if (!ossl_param_build_set_bn(bld, p == NULL ? NULL : p->d,
-                OSSL_PKEY_PARAM_rsa_d,
-                rsa_d)
-            || !rsa_set_multi_key_bn(bld,
-                p == NULL ? NULL : p->mp.factors,
-                OSSL_RSA_PARAM_MAX_PRIMES, ossl_rsa_mp_factor_names, factors)
-            || !rsa_set_multi_key_bn(bld,
-                p == NULL ? NULL : p->mp.exps,
-                OSSL_RSA_PARAM_MAX_PRIMES, ossl_rsa_mp_exp_names, exps)
-            || !rsa_set_multi_key_bn(bld,
-                p == NULL ? NULL : p->mp.coeffs,
-                OSSL_RSA_PARAM_MAX_PRIMES - 1,
-                ossl_rsa_mp_coeff_names, coeffs))
-            goto err;
+    /* Metadata-only queries do not need temporary CRT parameter stacks. */
+    if (bld == NULL) {
+        for (i = 0; i < OSSL_RSA_PARAM_MAX_PRIMES; i++) {
+            if (p->mp.factors[i] != NULL || p->mp.exps[i] != NULL
+                || (i < OSSL_RSA_PARAM_MAX_PRIMES - 1
+                    && p->mp.coeffs[i] != NULL))
+                break;
+        }
+        if (i == OSSL_RSA_PARAM_MAX_PRIMES)
+            goto end;
     }
 
+    factors = sk_BIGNUM_const_new_null();
+    exps = sk_BIGNUM_const_new_null();
+    coeffs = sk_BIGNUM_const_new_null();
+    if (factors == NULL || exps == NULL || coeffs == NULL)
+        goto err;
+    ossl_rsa_get0_all_params(rsa, factors, exps, coeffs);
+
+    if (!rsa_set_multi_key_bn(bld,
+            p == NULL ? NULL : p->mp.factors,
+            OSSL_RSA_PARAM_MAX_PRIMES, ossl_rsa_mp_factor_names, factors)
+        || !rsa_set_multi_key_bn(bld,
+            p == NULL ? NULL : p->mp.exps,
+            OSSL_RSA_PARAM_MAX_PRIMES, ossl_rsa_mp_exp_names, exps)
+        || !rsa_set_multi_key_bn(bld,
+            p == NULL ? NULL : p->mp.coeffs,
+            OSSL_RSA_PARAM_MAX_PRIMES - 1,
+            ossl_rsa_mp_coeff_names, coeffs))
+        goto err;
+
+end:
 #if defined(FIPS_MODULE) && !defined(OPENSSL_NO_ACVP_TESTS)
     /* The acvp test results are not meant for export so check for bld == NULL */
     if (bld == NULL)

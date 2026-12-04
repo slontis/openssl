@@ -499,6 +499,26 @@ static int inspect_d2i(const unsigned char *der, long len,
 }
 
 /**
+ * @brief Recognise the common RSA OID before the general object-table search.
+ *
+ * The built-in object supplies the encoded bytes; no duplicate OID encoding or
+ * mutable cache is needed. Other algorithms, including registered custom OIDs,
+ * retain OBJ_obj2nid() and its normal lookup rules.
+ *
+ * @param oid input-backed algorithm OID, with a nonempty encoded value
+ * @returns registered algorithm NID or NID_undef.
+ */
+static int algorithm_nid(const ASN1_OBJECT *oid)
+{
+    const ASN1_OBJECT *rsa = OBJ_nid2obj(NID_rsaEncryption);
+
+    if (oid->length == rsa->length
+        && memcmp(oid->data, rsa->data, (size_t)rsa->length) == 0)
+        return NID_rsaEncryption;
+    return OBJ_obj2nid(oid);
+}
+
+/**
  * @brief Read a simple AlgorithmIdentifier without allocating a container.
  *
  * Only absent, NULL and OID parameters use this route. The provider decoder
@@ -527,7 +547,7 @@ static int inspect_algorithm_identifier(const struct key_envelope *envelope,
         return 0;
     oid.data = oidbody;
     oid.length = (int)(oidend - oidbody);
-    nid = OBJ_obj2nid(&oid);
+    nid = algorithm_nid(&oid);
     if (ap != algend) {
         param_type = *ap;
         if (param_type != V_ASN1_NULL && param_type != V_ASN1_OBJECT)

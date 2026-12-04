@@ -136,7 +136,7 @@ static int no_password(ossl_unused char *pass, ossl_unused size_t size,
     return 0;
 }
 
-/** @brief Decode a complete container with optional inspected-payload hints. */
+/** @brief Decode within the error boundary owned by this function's caller. */
 static int try_decode(OSSL_LIB_CTX *libctx, const char *propq,
     const X509_ALGOR *alg, const unsigned char *der, size_t len,
     int selection, const char *structure, const char *keytype, EVP_PKEY **out,
@@ -150,7 +150,7 @@ static int try_decode(OSSL_LIB_CTX *libctx, const char *propq,
     size_t consumed = 0;
     int decoded;
     void *provctx;
-    int n, nid, ret = OSSL_DECODER_DIRECT_FALLBACK, marked = ERR_set_mark();
+    int n, nid, ret = OSSL_DECODER_DIRECT_FALLBACK;
 
     if (len == 0 || len > INT_MAX)
         goto end;
@@ -269,6 +269,17 @@ end:
     OSSL_DECODER_free(data.decoder);
     EVP_KEYMGMT_free(data.keymgmt);
     OPENSSL_free(allocated_query);
+    return ret;
+}
+
+int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
+    const X509_ALGOR *alg, const unsigned char *der, size_t len,
+    int selection, const char *structure, const char *keytype, EVP_PKEY **out)
+{
+    int ret, marked = ERR_set_mark();
+
+    ret = try_decode(libctx, propq, alg, der, len, selection, structure,
+        keytype, out, 0, 0);
     if (ret == 1 || ret == OSSL_DECODER_DIRECT_FALLBACK) {
         if (marked)
             ERR_pop_to_mark();
@@ -278,14 +289,6 @@ end:
         ERR_clear_last_mark();
     }
     return ret;
-}
-
-int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
-    const X509_ALGOR *alg, const unsigned char *der, size_t len,
-    int selection, const char *structure, const char *keytype, EVP_PKEY **out)
-{
-    return try_decode(libctx, propq, alg, der, len, selection, structure,
-        keytype, out, 0, 0);
 }
 
 /**

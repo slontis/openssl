@@ -57,19 +57,31 @@ struct key_data {
 static int construct_key(const OSSL_PARAM params[], void *arg)
 {
     struct key_data *data = arg;
-    const OSSL_PARAM *p;
+    const OSSL_PARAM *p, *object, *datatype, *reference;
     const char *type = NULL;
     void *keydata;
     int object_type;
 
-    if (data->pkey != NULL
-        || (p = OSSL_PARAM_locate_const(params, OSSL_OBJECT_PARAM_TYPE)) == NULL
-        || !OSSL_PARAM_get_int(p, &object_type)
+    if (data->pkey != NULL || params == NULL)
+        return 0;
+    if (params[0].key == OSSL_OBJECT_PARAM_type
+        && params[1].key == OSSL_OBJECT_PARAM_data_type
+        && params[2].key == OSSL_OBJECT_PARAM_reference) {
+        object = &params[0];
+        datatype = &params[1];
+        reference = &params[2];
+    } else {
+        object = OSSL_PARAM_locate_const(params, OSSL_OBJECT_PARAM_TYPE);
+        datatype = OSSL_PARAM_locate_const(params, OSSL_OBJECT_PARAM_DATA_TYPE);
+        reference = OSSL_PARAM_locate_const(params, OSSL_OBJECT_PARAM_REFERENCE);
+    }
+    if (object == NULL || !OSSL_PARAM_get_int(object, &object_type)
         || object_type != OSSL_OBJECT_PKEY
-        || (p = OSSL_PARAM_locate_const(params, OSSL_OBJECT_PARAM_DATA_TYPE)) == NULL
-        || !OSSL_PARAM_get_utf8_string_ptr(p, &type)
-        || !EVP_KEYMGMT_is_a(data->keymgmt, type)
-        || (p = OSSL_PARAM_locate_const(params, OSSL_OBJECT_PARAM_REFERENCE)) == NULL
+        || datatype == NULL || !OSSL_PARAM_get_utf8_string_ptr(datatype, &type)
+        || type == NULL
+        || (strcmp(type, EVP_KEYMGMT_get0_name(data->keymgmt)) != 0
+            && !EVP_KEYMGMT_is_a(data->keymgmt, type))
+        || (p = reference) == NULL
         || p->data_type != OSSL_PARAM_OCTET_STRING
         || p->data == NULL || p->data_size == 0)
         return 0;

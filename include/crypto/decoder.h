@@ -86,6 +86,21 @@ int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
 int ossl_decoder_try_read_pkcs8_der_direct(EVP_PKEY **out, const unsigned char **in, long len,
     const char *keytype, OSSL_LIB_CTX *libctx, const char *propq);
 /**
+ * @brief Route SPKI before constructing a frontend X509_PUBKEY.
+ *
+ * Failure leaves *out and *in unchanged. Unrecognised representations retain
+ * the caller's existing compatibility decoding path.
+ *
+ * @param out destination receiving the owned public key on success
+ * @param in input cursor, advanced past exactly one container on success
+ * @param len number of available input bytes
+ * @param libctx library context for provider fetches, or NULL
+ * @param propq property query for provider fetches, or NULL
+ * @returns 1 on success, 0 on a terminal error, or OSSL_DECODER_DIRECT_FALLBACK.
+ */
+int ossl_decoder_try_read_spki_der_direct(EVP_PKEY **out, const unsigned char **in, long len,
+    OSSL_LIB_CTX *libctx, const char *propq);
+/**
  * @brief Route a plaintext PEM key through inspection and an exact decoder.
  *
  * Private-key selection uses secure PEM allocations; public-key selection uses

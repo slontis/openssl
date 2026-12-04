@@ -520,6 +520,15 @@ static EVP_PKEY *d2i_PUBKEY_int(EVP_PKEY **a,
     const unsigned char *q;
 
     q = *pp;
+    if (!force_legacy) {
+        int ret = ossl_decoder_try_read_spki_der_direct(&pktmp, &q, length,
+            libctx, propq);
+
+        if (ret == 1)
+            goto decoded;
+        if (ret != OSSL_DECODER_DIRECT_FALLBACK)
+            goto end;
+    }
 
     /*
      * If libctx or propq are non-NULL, we take advantage of the reuse
@@ -543,6 +552,7 @@ static EVP_PKEY *d2i_PUBKEY_int(EVP_PKEY **a,
     xpk2 = NULL; /* We know that xpk == xpk2 */
     if (pktmp == NULL)
         goto end;
+decoded:
     *pp = q;
     if (a != NULL) {
         EVP_PKEY_free(*a);

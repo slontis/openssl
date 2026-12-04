@@ -992,11 +992,48 @@ static void *rsa_d2i_PKCS8(const unsigned char **der, long der_len,
         (key_from_pkcs8_t *)ossl_rsa_key_from_pkcs8);
 }
 
-static void *
-rsa_d2i_PUBKEY(const unsigned char **der, long der_len,
-    ossl_unused struct der2key_ctx_st *ctx)
+/**
+ * @brief Decode RSA SPKI with the container template and RSA component decoder.
+ *
+ * The parsed RSA object becomes the provider key without a temporary EVP_PKEY.
+ * RSA-PSS restrictions and the RSA-OAEP public-key OID retain existing handling.
+ *
+ * @param der input cursor, advanced past SPKI only on success
+ * @param der_len number of available input bytes
+ * @param ctx decoder context providing the library context and properties
+ * @returns owned RSA key, or NULL on failure.
+ */
+static void *rsa_d2i_PUBKEY(const unsigned char **der, long der_len,
+    struct der2key_ctx_st *ctx)
 {
-    return d2i_RSA_PUBKEY(NULL, der, der_len);
+    const unsigned char *next = *der, *encoded;
+    X509_PUBKEY *pubkey = NULL;
+    X509_ALGOR *alg;
+    RSA *rsa = NULL;
+    int encoded_len, nid;
+
+    pubkey = ossl_d2i_X509_PUBKEY_INTERNAL(&next, der_len,
+        PROV_LIBCTX_OF(ctx->provctx), ctx->propq);
+    if (pubkey == NULL
+        || !X509_PUBKEY_get0_param(NULL, &encoded, &encoded_len, &alg, pubkey))
+        goto end;
+    nid = OBJ_obj2nid(alg->algorithm);
+    if (nid != EVP_PKEY_RSA && nid != EVP_PKEY_RSA_PSS && nid != NID_rsaesOaep)
+        goto end;
+    rsa = d2i_RSAPublicKey(NULL, &encoded, encoded_len);
+    if (rsa == NULL)
+        goto end;
+    if (!ossl_rsa_param_decode(rsa, alg)) {
+        RSA_free(rsa);
+        rsa = NULL;
+        goto end;
+    }
+    RSA_clear_flags(rsa, RSA_FLAG_TYPE_MASK);
+    RSA_set_flags(rsa, nid == EVP_PKEY_RSA_PSS ? RSA_FLAG_TYPE_RSASSAPSS : RSA_FLAG_TYPE_RSA);
+    *der = next;
+end:
+    ossl_X509_PUBKEY_INTERNAL_free(pubkey);
+    return rsa;
 }
 
 static int rsa_check(void *key, struct der2key_ctx_st *ctx)

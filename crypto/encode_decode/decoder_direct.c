@@ -725,8 +725,10 @@ end:
     return ret;
 }
 
-int ossl_decoder_try_read_pkcs8_der_direct(EVP_PKEY **out, const unsigned char **in, long len,
-    const char *keytype, OSSL_LIB_CTX *libctx, const char *propq)
+/** @brief Read one recognised DER container while preserving fallback state. */
+static int read_der(EVP_PKEY **out, const unsigned char **in, long len,
+    const char *keytype, OSSL_LIB_CTX *libctx, const char *propq,
+    int kind)
 {
     struct key_container container = { 0 };
     struct key_envelope envelope;
@@ -739,7 +741,7 @@ int ossl_decoder_try_read_pkcs8_der_direct(EVP_PKEY **out, const unsigned char *
     marked = ERR_set_mark();
     if (!probe(*in, len, &envelope))
         goto end;
-    if (envelope.kind != CONTAINER_PKCS8)
+    if (envelope.kind != kind)
         goto end;
     /* The input may contain concatenated DER objects. Inspect and decode only
      * the first container, advancing the caller's cursor only on success.
@@ -749,7 +751,9 @@ int ossl_decoder_try_read_pkcs8_der_direct(EVP_PKEY **out, const unsigned char *
     if (!inspect(*in, &envelope, &container))
         goto end;
     ret = ossl_decoder_try_decode_direct(libctx, propq, container.alg, *in, total,
-        EVP_PKEY_KEYPAIR, "PrivateKeyInfo", keytype, &key);
+        kind == CONTAINER_SPKI ? EVP_PKEY_PUBLIC_KEY : EVP_PKEY_KEYPAIR,
+        kind == CONTAINER_SPKI ? "SubjectPublicKeyInfo" : "PrivateKeyInfo",
+        keytype, &key);
     if (ret == 1) {
         EVP_PKEY_free(*out);
         *out = key;
@@ -768,4 +772,16 @@ end:
         ERR_clear_last_mark();
     }
     return ret;
+}
+
+int ossl_decoder_try_read_pkcs8_der_direct(EVP_PKEY **out, const unsigned char **in, long len,
+    const char *keytype, OSSL_LIB_CTX *libctx, const char *propq)
+{
+    return read_der(out, in, len, keytype, libctx, propq, CONTAINER_PKCS8);
+}
+
+int ossl_decoder_try_read_spki_der_direct(EVP_PKEY **out, const unsigned char **in, long len,
+    OSSL_LIB_CTX *libctx, const char *propq)
+{
+    return read_der(out, in, len, NULL, libctx, propq, CONTAINER_SPKI);
 }

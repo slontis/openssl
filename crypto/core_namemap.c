@@ -219,6 +219,20 @@ int ossl_namemap_empty(OSSL_NAMEMAP *namemap)
 #endif
 }
 
+int ossl_namemap_num_names(const OSSL_NAMEMAP *namemap, int number)
+{
+    const NAMES *names;
+    int count;
+
+    if (namemap == NULL || number <= 0
+        || !CRYPTO_THREAD_read_lock(namemap->lock))
+        return 0;
+    names = sk_NAMES_value(namemap->numnames, number - 1);
+    count = names == NULL ? 0 : sk_OPENSSL_STRING_num(names);
+    CRYPTO_THREAD_unlock(namemap->lock);
+    return count;
+}
+
 /*
  * Call the callback for all names in the namemap with the given number.
  * A return value 1 means that the callback was called for all names. A

@@ -161,6 +161,10 @@ struct evp_keymgmt_st {
     OSSL_FUNC_keymgmt_export_types_fn *export_types;
     OSSL_FUNC_keymgmt_export_types_ex_fn *export_types_ex;
     OSSL_FUNC_keymgmt_dup_fn *dup;
+#ifndef FIPS_MODULE
+    int legacy_pkey_type; /**< Cached numeric key type; NONE means ambiguous. */
+    int legacy_name_count; /**< Number of aliases in the cached type snapshot. */
+#endif
 } /* EVP_KEYMGMT */;
 
 struct evp_keyexch_st {

@@ -50,7 +50,7 @@
 #include "evp_local.h"
 
 static int pkey_set_type(EVP_PKEY *pkey, int type, const char *str,
-    int len, EVP_KEYMGMT *keymgmt);
+    int len, EVP_KEYMGMT *keymgmt, int keymgmt_type);
 static void evp_pkey_free_it(EVP_PKEY *key);
 
 /* The type of parameters selected in key parameter functions */
@@ -461,7 +461,7 @@ static EVP_PKEY *new_raw_key_int(OSSL_LIB_CTX *libctx,
         goto err;
     }
 
-    if (!pkey_set_type(pkey, nidtype, strtype, -1, NULL)) {
+    if (!pkey_set_type(pkey, nidtype, strtype, -1, NULL, EVP_PKEY_KEYMGMT)) {
         /* ERR_raise(ERR_LIB_EVP, ...) already called */
         goto err;
     }
@@ -691,12 +691,12 @@ EVP_PKEY *EVP_PKEY_new_CMAC_key(ENGINE *e, const unsigned char *priv,
 
 int EVP_PKEY_set_type(EVP_PKEY *pkey, int type)
 {
-    return pkey_set_type(pkey, type, NULL, -1, NULL);
+    return pkey_set_type(pkey, type, NULL, -1, NULL, EVP_PKEY_KEYMGMT);
 }
 
 int EVP_PKEY_set_type_str(EVP_PKEY *pkey, const char *str, int len)
 {
-    return pkey_set_type(pkey, EVP_PKEY_NONE, str, len, NULL);
+    return pkey_set_type(pkey, EVP_PKEY_NONE, str, len, NULL, EVP_PKEY_KEYMGMT);
 }
 
 #ifndef OPENSSL_NO_DEPRECATED_3_0
@@ -1446,7 +1446,7 @@ err:
  */
 
 static int pkey_set_type(EVP_PKEY *pkey, int type, const char *str,
-    int len, EVP_KEYMGMT *keymgmt)
+    int len, EVP_KEYMGMT *keymgmt, ossl_unused int keymgmt_type)
 {
 #ifndef FIPS_MODULE
     const EVP_PKEY_ASN1_METHOD *ameth = NULL;
@@ -1532,7 +1532,7 @@ static int pkey_set_type(EVP_PKEY *pkey, int type, const char *str,
             if (type == EVP_PKEY_NONE)
                 pkey->type = ameth->pkey_id;
         } else {
-            pkey->type = EVP_PKEY_KEYMGMT;
+            pkey->type = keymgmt == NULL ? EVP_PKEY_KEYMGMT : keymgmt_type;
         }
 #endif
     }
@@ -1566,6 +1566,20 @@ int EVP_PKEY_set_type_by_keymgmt(EVP_PKEY *pkey, EVP_KEYMGMT *keymgmt)
      */
     const char *str[2] = { NULL, NULL };
 
+    if (keymgmt->prov != NULL && keymgmt->legacy_name_count > 0) {
+        OSSL_NAMEMAP *namemap = ossl_namemap_stored(ossl_provider_libctx(keymgmt->prov));
+
+        if (ossl_namemap_num_names(namemap, keymgmt->name_id)
+            == keymgmt->legacy_name_count) {
+            if (keymgmt->legacy_pkey_type == EVP_PKEY_NONE) {
+                ERR_raise(ERR_LIB_EVP, ERR_R_INTERNAL_ERROR);
+                return 0;
+            }
+            return pkey_set_type(pkey, EVP_PKEY_NONE, NULL, -1,
+                keymgmt, keymgmt->legacy_pkey_type);
+        }
+    }
+    /* Later alias registration retains the existing complete ambiguity check. */
     if (!EVP_KEYMGMT_names_do_all(keymgmt, find_ameth, &str)
         || str[1] != NULL) {
         ERR_raise(ERR_LIB_EVP, ERR_R_INTERNAL_ERROR);
@@ -1577,7 +1591,7 @@ int EVP_PKEY_set_type_by_keymgmt(EVP_PKEY *pkey, EVP_KEYMGMT *keymgmt)
 #endif
     return pkey_set_type(pkey, EVP_PKEY_NONE,
         EVP_PKEY_TYPE_STR, EVP_PKEY_TYPE_STRLEN,
-        keymgmt);
+        keymgmt, EVP_PKEY_KEYMGMT);
 
 #undef EVP_PKEY_TYPE_STR
 #undef EVP_PKEY_TYPE_STRLEN

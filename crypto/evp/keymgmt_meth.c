@@ -15,6 +15,7 @@
 #include "internal/refcount.h"
 #include "internal/core.h"
 #include "crypto/evp.h"
+#include "crypto/asn1.h"
 #include "evp_local.h"
 
 static void evp_keymgmt_free(void *data)
@@ -56,22 +57,27 @@ static void *keymgmt_new(void)
 }
 
 #ifndef FIPS_MODULE
-static void help_get_legacy_alg_type_from_keymgmt(const char *keytype,
-    void *arg)
+/**
+ * @brief Cache legacy numeric IDs and count aliases in one immutable snapshot.
+ *
+ * @param name registered algorithm alias
+ * @param arg key-management method whose compatibility metadata is populated
+ */
+static void cache_legacy_type(const char *name, void *arg)
 {
-    int *type = arg;
+    EVP_KEYMGMT *keymgmt = arg;
+    const EVP_PKEY_ASN1_METHOD *ameth;
 
-    if (*type == NID_undef)
-        *type = evp_pkey_name2type(keytype);
-}
-
-static int get_legacy_alg_type_from_keymgmt(const EVP_KEYMGMT *keymgmt)
-{
-    int type = NID_undef;
-
-    EVP_KEYMGMT_names_do_all(keymgmt, help_get_legacy_alg_type_from_keymgmt,
-        &type);
-    return type;
+    keymgmt->legacy_name_count++;
+    if (keymgmt->legacy_alg == NID_undef)
+        keymgmt->legacy_alg = evp_pkey_name2type(name);
+    ameth = evp_pkey_asn1_find_str(name, -1);
+    if (ameth != NULL) {
+        if (keymgmt->legacy_pkey_type == EVP_PKEY_KEYMGMT)
+            keymgmt->legacy_pkey_type = ameth->pkey_id;
+        else
+            keymgmt->legacy_pkey_type = EVP_PKEY_NONE;
+    }
 }
 #endif
 
@@ -282,7 +288,9 @@ static void *keymgmt_from_algorithm(int name_id,
     }
 
 #ifndef FIPS_MODULE
-    keymgmt->legacy_alg = get_legacy_alg_type_from_keymgmt(keymgmt);
+    keymgmt->legacy_pkey_type = EVP_PKEY_KEYMGMT;
+    if (!EVP_KEYMGMT_names_do_all(keymgmt, cache_legacy_type, keymgmt))
+        keymgmt->legacy_name_count = 0;
 #endif
 
     return keymgmt;

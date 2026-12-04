@@ -32,6 +32,16 @@ int ossl_namemap_name2num_n(const OSSL_NAMEMAP *namemap,
     const char *name, size_t name_len);
 const char *ossl_namemap_num2name(const OSSL_NAMEMAP *namemap, int number,
     int idx);
+/**
+ * @brief Count the currently registered aliases for a numeric identity.
+ *
+ * Names are only appended, so an unchanged count identifies an unchanged set.
+ *
+ * @param namemap name registry to read
+ * @param number numeric identity whose aliases should be counted
+ * @returns positive alias count, or 0 for an unknown identity or lock failure.
+ */
+int ossl_namemap_num_names(const OSSL_NAMEMAP *namemap, int number);
 int ossl_namemap_doall_names(const OSSL_NAMEMAP *namemap, int number,
     void (*fn)(const char *name, void *data),
     void *data);

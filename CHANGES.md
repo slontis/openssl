@@ -33,6 +33,13 @@ OpenSSL 4.2
 
 ### Changes between 4.1 and 4.2 [xx XXX xxxx]
 
+ * Added optional buffer input for provider decoders. Built-in DER key
+   decoders can use caller-owned input buffers, and RSA SubjectPublicKeyInfo
+   decoding can reuse inspected payload boundaries. RSA key-type and metadata
+   processing also avoid repeated lookups and temporary allocations.
+
+   *Shane Lontis*
+
  * Improved decoder performance for PKCS#8 and SubjectPublicKeyInfo keys
    by selecting provider decoders directly from the algorithm identifier,
    avoiding decoder-chain construction for supported plaintext PEM and DER

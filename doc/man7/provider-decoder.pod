@@ -337,6 +337,8 @@ L<provider(7)>
 
 The DECODER interface was introduced in OpenSSL 3.0.
 
+OSSL_FUNC_decoder_decode_data() was added in OpenSSL 4.2.
+
 =head1 COPYRIGHT
 
 Copyright 2019-2026 The OpenSSL Project Authors. All Rights Reserved.

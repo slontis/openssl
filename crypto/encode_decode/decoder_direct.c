@@ -132,6 +132,8 @@ int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
     BIO *bio = NULL;
     char type[128], *allocated_query = NULL;
     const char *query;
+    size_t consumed = 0;
+    int decoded;
     void *provctx;
     int n, nid, ret = OSSL_DECODER_DIRECT_FALLBACK, marked = ERR_set_mark();
 
@@ -196,14 +198,22 @@ int ossl_decoder_try_decode_direct(OSSL_LIB_CTX *libctx, const char *propq,
         if (!data.decoder->set_ctx_params(data.decoderctx, params))
             goto end;
     }
-    if ((bio = BIO_new_mem_buf(der, (int)len)) == NULL
-        || (cbio = ossl_core_bio_new_from_bio(bio)) == NULL) {
-        ret = 0;
-        goto end;
+    if (data.decoder->decode_data != NULL) {
+        decoded = data.decoder->decode_data(data.decoderctx, der, len,
+            &consumed, selection, construct_key, &data, no_password, NULL);
+    } else {
+        /* Providers without the optional buffer entry retain the BIO path. */
+        if ((bio = BIO_new_mem_buf(der, (int)len)) == NULL
+            || (cbio = ossl_core_bio_new_from_bio(bio)) == NULL) {
+            ret = 0;
+            goto end;
+        }
+        decoded = data.decoder->decode(data.decoderctx, cbio, selection,
+            construct_key, &data, no_password, NULL);
+        if (decoded && BIO_ctrl_pending(bio) == 0)
+            consumed = len;
     }
-    if (data.decoder->decode(data.decoderctx, cbio, selection,
-            construct_key, &data, no_password, NULL)
-        && data.pkey != NULL && BIO_ctrl_pending(bio) == 0) {
+    if (decoded && data.pkey != NULL && consumed == len) {
         EVP_PKEY_free(*out);
         *out = data.pkey;
         data.pkey = NULL;

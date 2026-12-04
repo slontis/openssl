@@ -1022,6 +1022,7 @@ OSSL_CORE_MAKE_FUNC(void, encoder_free_object, (void *obj))
 #define OSSL_FUNC_DECODER_SETTABLE_CTX_PARAMS 6
 #define OSSL_FUNC_DECODER_DOES_SELECTION 10
 #define OSSL_FUNC_DECODER_DECODE 11
+#define OSSL_FUNC_DECODER_DECODE_DATA 12
 #define OSSL_FUNC_DECODER_EXPORT_OBJECT 20
 OSSL_CORE_MAKE_FUNC(void *, decoder_newctx, (void *provctx))
 OSSL_CORE_MAKE_FUNC(void, decoder_freectx, (void *ctx))
@@ -1038,6 +1039,11 @@ OSSL_CORE_MAKE_FUNC(int, decoder_does_selection,
 OSSL_CORE_MAKE_FUNC(int, decoder_decode,
     (void *ctx, OSSL_CORE_BIO *in, int selection,
         OSSL_CALLBACK *data_cb, void *data_cbarg,
+        OSSL_PASSPHRASE_CALLBACK *pw_cb, void *pw_cbarg))
+/* The input is read-only and valid through the call and its callbacks. */
+OSSL_CORE_MAKE_FUNC(int, decoder_decode_data,
+    (void *ctx, const unsigned char *data, size_t datalen, size_t *consumed,
+        int selection, OSSL_CALLBACK *data_cb, void *data_cbarg,
         OSSL_PASSPHRASE_CALLBACK *pw_cb, void *pw_cbarg))
 OSSL_CORE_MAKE_FUNC(int, decoder_export_object,
     (void *ctx, const void *objref, size_t objref_sz,

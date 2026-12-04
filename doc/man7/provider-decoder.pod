@@ -33,6 +33,12 @@ provider-decoder - The OSSL_DECODER library E<lt>-E<gt> provider functions
                               OSSL_CALLBACK *data_cb, void *data_cbarg,
                               OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg);
 
+ int OSSL_FUNC_decoder_decode_data(void *ctx,
+                                   const unsigned char *data, size_t datalen,
+                                   size_t *consumed, int selection,
+                                   OSSL_CALLBACK *data_cb, void *data_cbarg,
+                                   OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg);
+
  /* Functions to export a decoded object */
  int OSSL_FUNC_decoder_export_object(void *ctx,
                                        const void *objref, size_t objref_sz,
@@ -100,6 +106,7 @@ macros in L<openssl-core_dispatch.h(7)>, as follows:
  OSSL_FUNC_decoder_does_selection      OSSL_FUNC_DECODER_DOES_SELECTION
 
  OSSL_FUNC_decoder_decode              OSSL_FUNC_DECODER_DECODE
+ OSSL_FUNC_decoder_decode_data         OSSL_FUNC_DECODER_DECODE_DATA
 
  OSSL_FUNC_decoder_export_object       OSSL_FUNC_DECODER_EXPORT_OBJECT
 
@@ -229,6 +236,29 @@ I<export_cb> as well as the given I<export_cbarg>.
 
 =head2 Decoding functions
 
+OSSL_FUNC_decoder_decode_data() is an optional buffer-based entry point.
+It uses the same context, selection, object-reference callback, passphrase
+callback, and return-value conventions as OSSL_FUNC_decoder_decode().
+The existing BIO entry point remains required for compatibility.
+
+The input I<data> contains I<datalen> read-only bytes. The caller owns this
+buffer and keeps it valid throughout the function and its callbacks.
+The decoder must not modify or free the input, or retain a pointer into it
+after returning. A loaded or imported key must own any data it retains.
+
+The decoder sets I<*consumed> to zero initially. If a key is successfully
+reported, it sets I<*consumed> to the number of input bytes used by that
+object, which must not exceed I<datalen>. If no key is reported or a
+callback fails, I<*consumed> remains zero. Input advancement is the caller's
+responsibility after successful key construction. Unsupported input can
+continue through the existing compatibility decoding path.
+
+The base provider implements this entry for its existing DER key codecs,
+using the same ASN.1 templates and key construction as its BIO entry.
+This entry does not add ASN.1 decoding to the FIPS provider or change
+cross-provider export and import.
+
+
 OSSL_FUNC_decoder_decode() should decode the data as read from
 the B<OSSL_CORE_BIO> I<in> to produce decoded data or an object to be
 passed as reference in an L<OSSL_PARAM(3)> array along with possible other
@@ -309,7 +339,7 @@ The DECODER interface was introduced in OpenSSL 3.0.
 
 =head1 COPYRIGHT
 
-Copyright 2019-2025 The OpenSSL Project Authors. All Rights Reserved.
+Copyright 2019-2026 The OpenSSL Project Authors. All Rights Reserved.
 
 Licensed under the Apache License 2.0 (the "License").  You may not use
 this file except in compliance with the License.  You can obtain a copy

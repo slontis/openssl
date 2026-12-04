@@ -13,6 +13,7 @@
  */
 #include "internal/deprecated.h"
 
+#include <limits.h>
 #include <openssl/byteorder.h>
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
@@ -155,6 +156,7 @@ static void *der2key_decode_p8(const unsigned char **input_der,
 
 static OSSL_FUNC_decoder_freectx_fn der2key_freectx;
 static OSSL_FUNC_decoder_decode_fn der2key_decode;
+static OSSL_FUNC_decoder_decode_data_fn der2key_decode_data;
 static OSSL_FUNC_decoder_export_object_fn der2key_export_object;
 static OSSL_FUNC_decoder_settable_ctx_params_fn der2key_settable_ctx_params;
 static OSSL_FUNC_decoder_set_ctx_params_fn der2key_set_ctx_params;
@@ -234,14 +236,20 @@ static int der2key_check_selection(int selection,
     return 0;
 }
 
-static int der2key_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
+/**
+ * @brief Decode shared DER input, releasing owned input before callbacks.
+ *
+ * BIO callers supply cin. Buffer callers supply der and der_len; their input
+ * is never modified or freed. Existing d2i functions perform key decoding.
+ */
+static int der2key_decode_input(void *vctx, OSSL_CORE_BIO *cin,
+    const unsigned char *der, long der_len, size_t *consumed, int selection,
     OSSL_CALLBACK *data_cb, void *data_cbarg,
     OSSL_PASSPHRASE_CALLBACK *pw_cb, void *pw_cbarg)
 {
     struct der2key_ctx_st *ctx = vctx;
-    unsigned char *der = NULL;
+    unsigned char *allocated_der = NULL;
     const unsigned char *derp;
-    long der_len = 0;
     void *key = NULL;
     int ok = 0;
 
@@ -261,11 +269,15 @@ static int der2key_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         return 0;
     }
 
-    ok = ossl_read_der(ctx->provctx, cin, &der, &der_len);
-    if (!ok)
-        goto next;
+    if (cin != NULL) {
+        ok = ossl_read_der(ctx->provctx, cin, &allocated_der, &der_len);
+        der = allocated_der;
+        if (!ok)
+            goto next;
+    }
 
     ok = 0; /* Assume that we fail */
+    derp = der;
 
     ERR_set_mark();
     if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0) {
@@ -325,6 +337,8 @@ static int der2key_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
 
     if (key != NULL && ctx->desc->adjust_key != NULL)
         ctx->desc->adjust_key(key, ctx);
+    if (key != NULL && consumed != NULL)
+        *consumed = (size_t)(derp - der);
 
 next:
     /*
@@ -338,8 +352,8 @@ next:
      * we know the process is recursive and the allocated chunks of memory
      * add up.
      */
-    OPENSSL_free(der);
-    der = NULL;
+    OPENSSL_free(allocated_der);
+    allocated_der = NULL;
 
     if (key != NULL) {
         OSSL_PARAM params[4];
@@ -367,9 +381,52 @@ next:
 
 end:
     ctx->desc->free_key(key);
-    OPENSSL_free(der);
+    OPENSSL_free(allocated_der);
 
     return ok;
+}
+
+static int der2key_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
+    OSSL_CALLBACK *data_cb, void *data_cbarg,
+    OSSL_PASSPHRASE_CALLBACK *pw_cb, void *pw_cbarg)
+{
+    return der2key_decode_input(vctx, cin, NULL, 0, NULL, selection,
+        data_cb, data_cbarg, pw_cb, pw_cbarg);
+}
+
+/**
+ * @brief Decode one DER object from a caller-owned buffer using existing codecs.
+ *
+ * @param vctx decoder context
+ * @param data read-only DER input, valid through all callbacks
+ * @param datalen available DER input bytes
+ * @param consumed bytes used by a successfully reported key, otherwise zero
+ * @param selection requested key components
+ * @param data_cb existing object-reference callback
+ * @param data_cbarg callback argument
+ * @param pw_cb password callback
+ * @param pw_cbarg password callback argument
+ * @returns the existing decoder success status; no reported key is not an error.
+ */
+static int der2key_decode_data(void *vctx, const unsigned char *data,
+    size_t datalen, size_t *consumed, int selection,
+    OSSL_CALLBACK *data_cb, void *data_cbarg,
+    OSSL_PASSPHRASE_CALLBACK *pw_cb, void *pw_cbarg)
+{
+    int ret;
+
+    if (consumed == NULL)
+        return 0;
+    *consumed = 0;
+    if (data == NULL || datalen > LONG_MAX) {
+        ERR_raise(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT);
+        return 0;
+    }
+    ret = der2key_decode_input(vctx, NULL, data, (long)datalen, consumed,
+        selection, data_cb, data_cbarg, pw_cb, pw_cbarg);
+    if (!ret)
+        *consumed = 0;
+    return ret;
 }
 
 static int der2key_export_object(void *vctx,
@@ -788,6 +845,8 @@ err:
     if (!ok) {
         ossl_slh_dsa_key_free(ret);
         ret = NULL;
+    } else {
+        *der = end;
     }
     return ret;
 }
@@ -1272,6 +1331,8 @@ static ossl_inline void *lms_d2i_PUBKEY(const uint8_t **der, long der_len,
                   (void (*)(void))kind##_der2##keytype##_does_selection },                                            \
               { OSSL_FUNC_DECODER_DECODE,                                                                             \
                   (void (*)(void))der2key_decode },                                                                   \
+              { OSSL_FUNC_DECODER_DECODE_DATA,                                                                        \
+                  (void (*)(void))der2key_decode_data },                                                              \
               { OSSL_FUNC_DECODER_EXPORT_OBJECT,                                                                      \
                   (void (*)(void))der2key_export_object },                                                            \
               { OSSL_FUNC_DECODER_SETTABLE_CTX_PARAMS,                                                                \

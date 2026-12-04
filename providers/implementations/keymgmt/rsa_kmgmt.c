@@ -402,6 +402,27 @@ static const OSSL_PARAM *rsapss_export_types(int selection)
 
 typedef int (*rsa_get_params_decoder_fn)(const OSSL_PARAM *, RSA_PARAMS *);
 
+/** @brief Whether a query requests RSA key material or ACVP results. */
+static int has_key_params(const RSA_PARAMS *p)
+{
+    size_t i;
+
+    if (p->n != NULL || p->e != NULL || p->d != NULL)
+        return 1;
+    for (i = 0; i < OSSL_RSA_PARAM_MAX_PRIMES; i++) {
+        if (p->mp.factors[i] != NULL || p->mp.exps[i] != NULL
+            || (i < OSSL_RSA_PARAM_MAX_PRIMES - 1
+                && p->mp.coeffs[i] != NULL))
+            return 1;
+    }
+#if defined(FIPS_MODULE) && !defined(OPENSSL_NO_ACVP_TESTS)
+    if (p->fips.p1 != NULL || p->fips.p2 != NULL
+        || p->fips.q1 != NULL || p->fips.q2 != NULL)
+        return 1;
+#endif
+    return 0;
+}
+
 static int common_get_params(void *key, OSSL_PARAM params[],
     rsa_get_params_decoder_fn decoder)
 {
@@ -454,7 +475,7 @@ static int common_get_params(void *key, OSSL_PARAM params[],
     }
     return (rsa_type != RSA_FLAG_TYPE_RSASSAPSS
                || ossl_rsa_pss_params_30_todata_parsed(pss_params, NULL, &p))
-        && ossl_rsa_todata_parsed(rsa, NULL, &p, 1);
+        && (!has_key_params(&p) || ossl_rsa_todata_parsed(rsa, NULL, &p, 1));
 }
 
 static int rsa_get_params(void *key, OSSL_PARAM params[])

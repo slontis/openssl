@@ -827,8 +827,7 @@ static int read_der(EVP_PKEY **out, const unsigned char **in, long len,
     if (!inspect(*in, &envelope, &container))
         goto end;
     /* Reuse simple RSA framing only when no algorithm restrictions are lost. */
-    if (kind == CONTAINER_SPKI
-        && container.storage == STORAGE_ALGORITHM_IDENTIFIER
+    if (container.storage == STORAGE_ALGORITHM_IDENTIFIER
         && OBJ_obj2nid(container.alg->algorithm) == EVP_PKEY_RSA
         && (container.alg->parameter == NULL
             || container.alg->parameter->type == V_ASN1_NULL)) {

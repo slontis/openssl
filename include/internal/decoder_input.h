@@ -19,9 +19,11 @@
 /**
  * @brief Native payload range within the complete decoder input.
  *
- * A validated, ordinary rsaEncryption SPKI can supply the offset and length of
- * its DER RSAPublicKey. These hints apply to the next buffer decode only. The
- * complete original SPKI is still the decoder input. Core uses the native range
+ * A validated, ordinary rsaEncryption SPKI or version-0 PKCS#8 container with
+ * absent or NULL parameters and no attributes can supply the offset and length
+ * of its DER RSAPublicKey or RSAPrivateKey. These hints apply to the next buffer
+ * decode only. The complete original container is still the decoder input.
+ * Core uses the native range
  * when advertised, or the offset/length parameter pair when both are advertised.
  * Providers advertising neither form receive no input hints.
  * This experimental in-process value is not a serialized key format.

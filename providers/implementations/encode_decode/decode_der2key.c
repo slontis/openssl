@@ -1025,6 +1025,26 @@ static void rsa_free_key(void *key)
 static void *rsa_d2i_PKCS8(const unsigned char **der, long der_len,
     struct der2key_ctx_st *ctx)
 {
+    const unsigned char *encoded;
+    RSA *rsa;
+
+    /* Core has checked the version-0 rsaEncryption envelope, with absent or
+     * NULL parameters and no attributes. Reuse its payload, as for SPKI.
+     * Other encodings retain the complete PKCS#8 template decoder below.
+     */
+    if (ctx->desc->evp_type == EVP_PKEY_RSA
+        && ctx->payload_offset <= (size_t)der_len
+        && ctx->payload_length != 0
+        && ctx->payload_length == (size_t)der_len - ctx->payload_offset) {
+        encoded = *der + ctx->payload_offset;
+        rsa = d2i_RSAPrivateKey(NULL, &encoded, (long)ctx->payload_length);
+        if (rsa != NULL && encoded == *der + der_len) {
+            RSA_clear_flags(rsa, RSA_FLAG_TYPE_MASK);
+            *der += der_len;
+            return rsa;
+        }
+        RSA_free(rsa);
+    }
     return der2key_decode_p8(der, der_len, ctx,
         (key_from_pkcs8_t *)ossl_rsa_key_from_pkcs8);
 }

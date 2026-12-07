@@ -775,31 +775,37 @@ struct buffer_result {
     void *ctx;
     EVP_PKEY *expected;
     int objects;
+    int private;
 };
 
 static int compare_buffer_key(const OSSL_PARAM params[], void *arg)
 {
     struct buffer_result *result = arg;
+    static const char *names[] = {
+        OSSL_PKEY_PARAM_RSA_N, OSSL_PKEY_PARAM_RSA_E, OSSL_PKEY_PARAM_RSA_D,
+        OSSL_PKEY_PARAM_RSA_FACTOR1, OSSL_PKEY_PARAM_RSA_FACTOR2,
+        OSSL_PKEY_PARAM_RSA_EXPONENT1, OSSL_PKEY_PARAM_RSA_EXPONENT2,
+        OSSL_PKEY_PARAM_RSA_COEFFICIENT1
+    };
     const OSSL_PARAM *p;
-    BIGNUM *n = NULL, *e = NULL, *expected_n = NULL, *expected_e = NULL;
+    BIGNUM *value = NULL, *expected = NULL;
+    size_t i, count = result->private ? OSSL_NELEM(names) : 2;
     int ok = 0;
 
-    if (!TEST_ptr(p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_RSA_N))
-        || !TEST_true(OSSL_PARAM_get_BN(p, &n))
-        || !TEST_ptr(p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_RSA_E))
-        || !TEST_true(OSSL_PARAM_get_BN(p, &e))
-        || !TEST_true(EVP_PKEY_get_bn_param(result->expected,
-            OSSL_PKEY_PARAM_RSA_N, &expected_n))
-        || !TEST_true(EVP_PKEY_get_bn_param(result->expected,
-            OSSL_PKEY_PARAM_RSA_E, &expected_e))
-        || !TEST_BN_eq(n, expected_n) || !TEST_BN_eq(e, expected_e))
-        goto end;
+    for (i = 0; i < count; i++) {
+        if (!TEST_ptr(p = OSSL_PARAM_locate_const(params, names[i]))
+            || !TEST_true(OSSL_PARAM_get_BN(p, &value))
+            || !TEST_true(EVP_PKEY_get_bn_param(result->expected, names[i], &expected))
+            || !TEST_BN_eq(value, expected))
+            goto end;
+        BN_clear_free(value);
+        BN_clear_free(expected);
+        value = expected = NULL;
+    }
     ok = 1;
 end:
-    BN_free(n);
-    BN_free(e);
-    BN_free(expected_n);
-    BN_free(expected_e);
+    BN_clear_free(value);
+    BN_clear_free(expected);
     return ok;
 }
 
@@ -818,27 +824,38 @@ static int buffer_object(const OSSL_PARAM params[], void *arg)
 }
 
 /** @brief Check buffer consumption, payload bounds and one-shot hint lifetime. */
-static int buffer_payload(EVP_PKEY *key)
+static int buffer_payload(EVP_PKEY *key, int private)
 {
-    struct buffer_result result = { NULL, NULL, key, 0 };
+    struct buffer_result result = { NULL, NULL, key, 0, private };
     unsigned char *der = NULL, *bad = NULL, *joined = NULL;
     const unsigned char *p, *encoded;
     X509_PUBKEY *spki = NULL;
+    PKCS8_PRIV_KEY_INFO *p8 = NULL;
     OSSL_DECODER_PAYLOAD payload;
     OSSL_PARAM params[2];
     size_t consumed, offset, length;
-    int len, n, variant, ok = 0;
+    int len = 0, n, variant, ok = 0;
+    int selection = private ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY;
 
-    if (!TEST_int_gt(len = i2d_PUBKEY(key, &der), 0))
-        goto end;
-    p = der;
-    if (!TEST_ptr(spki = d2i_X509_PUBKEY(NULL, &p, len))
-        || !TEST_true(X509_PUBKEY_get0_param(NULL, &encoded, &n, NULL, spki))
-        || !TEST_int_gt(n, 0) || !TEST_int_lt(n, len)
+    if (private) {
+        if (!TEST_ptr(p8 = EVP_PKEY2PKCS8(key))
+            || !TEST_int_gt(len = i2d_PKCS8_PRIV_KEY_INFO(p8, &der), 0)
+            || !TEST_true(PKCS8_pkey_get0(NULL, &encoded, &n, NULL, p8)))
+            goto end;
+    } else {
+        if (!TEST_int_gt(len = i2d_PUBKEY(key, &der), 0))
+            goto end;
+        p = der;
+        if (!TEST_ptr(spki = d2i_X509_PUBKEY(NULL, &p, len))
+            || !TEST_true(X509_PUBKEY_get0_param(NULL, &encoded, &n, NULL, spki)))
+            goto end;
+    }
+    if (!TEST_int_gt(n, 0) || !TEST_int_lt(n, len)
         || !TEST_ptr(bad = OPENSSL_memdup(der, len))
         || !TEST_ptr(joined = OPENSSL_malloc(2 * (size_t)len))
         || !TEST_ptr(result.decoder = OSSL_DECODER_fetch(testctx, "RSA",
-                         "input=der,structure=SubjectPublicKeyInfo"))
+                         private ? "input=der,structure=PrivateKeyInfo"
+                                 : "input=der,structure=SubjectPublicKeyInfo"))
         || !TEST_true(result.decoder->decode_data != NULL)
         || !TEST_true(result.decoder->set_ctx_params != NULL)
         || !TEST_true(result.decoder->export_object != NULL)
@@ -864,7 +881,7 @@ static int buffer_payload(EVP_PKEY *key)
         consumed = SIZE_MAX;
         if (!TEST_true(result.decoder->set_ctx_params(result.ctx, params))
             || !TEST_true(result.decoder->decode_data(result.ctx, der, (size_t)len,
-                &consumed, EVP_PKEY_PUBLIC_KEY, buffer_object, &result, NULL, NULL))
+                &consumed, selection, buffer_object, &result, NULL, NULL))
             || !TEST_int_eq(result.objects, 1)
             || !TEST_size_t_eq(consumed, (size_t)len))
             goto end;
@@ -876,15 +893,15 @@ static int buffer_payload(EVP_PKEY *key)
             goto end;
         if (variant == 0) {
             if (!TEST_true(result.decoder->decode_data(result.ctx, der, (size_t)len,
-                    &consumed, EVP_PKEY_PUBLIC_KEY, buffer_object, &result, NULL, NULL)))
+                    &consumed, selection, buffer_object, &result, NULL, NULL)))
                 goto end;
         } else if (variant == 1) {
             if (!TEST_false(result.decoder->decode_data(result.ctx, NULL, (size_t)len,
-                    &consumed, EVP_PKEY_PUBLIC_KEY, buffer_object, &result, NULL, NULL)))
+                    &consumed, selection, buffer_object, &result, NULL, NULL)))
                 goto end;
         } else if (variant == 2) {
             if (!TEST_false(result.decoder->decode_data(result.ctx, der, (size_t)len,
-                    NULL, EVP_PKEY_PUBLIC_KEY, buffer_object, &result, NULL, NULL)))
+                    NULL, selection, buffer_object, &result, NULL, NULL)))
                 goto end;
         } else {
             params[0].data_size--;
@@ -896,14 +913,14 @@ static int buffer_payload(EVP_PKEY *key)
         result.objects = 0;
         consumed = SIZE_MAX;
         if (!TEST_true(result.decoder->decode_data(result.ctx, bad, (size_t)len,
-                &consumed, EVP_PKEY_PUBLIC_KEY, buffer_object, &result, NULL, NULL))
+                &consumed, selection, buffer_object, &result, NULL, NULL))
             || !TEST_int_eq(result.objects, 0) || !TEST_size_t_eq(consumed, 0))
             goto end;
         ERR_clear_error();
     }
     result.objects = 0;
     if (!TEST_true(result.decoder->decode_data(result.ctx, joined, 2 * (size_t)len,
-            &consumed, EVP_PKEY_PUBLIC_KEY, buffer_object, &result, NULL, NULL))
+            &consumed, selection, buffer_object, &result, NULL, NULL))
         || !TEST_int_eq(result.objects, 1)
         || !TEST_size_t_eq(consumed, (size_t)len))
         goto end;
@@ -913,9 +930,10 @@ end:
         result.decoder->freectx(result.ctx);
     OSSL_DECODER_free(result.decoder);
     X509_PUBKEY_free(spki);
-    OPENSSL_free(der);
-    OPENSSL_free(bad);
-    OPENSSL_free(joined);
+    PKCS8_PRIV_KEY_INFO_free(p8);
+    OPENSSL_clear_free(der, len > 0 ? (size_t)len : 0);
+    OPENSSL_clear_free(bad, len > 0 ? (size_t)len : 0);
+    OPENSSL_clear_free(joined, len > 0 ? 2 * (size_t)len : 0);
     return ok;
 }
 
@@ -967,7 +985,8 @@ static int test_algorithm(int index)
         goto end;
 #ifndef OPENSSL_NO_RSA
     if (strcmp(type, "RSA") == 0) {
-        if (!TEST_true(buffer_payload(key))
+        if (!TEST_true(buffer_payload(key, 0))
+            || !TEST_true(buffer_payload(key, 1))
             || !TEST_true(encrypted_pem_fallback(key))
             || !TEST_true(concatenated_der(key))
             || !TEST_true(mixed_pem(key))

@@ -35,7 +35,7 @@ OpenSSL 4.2
 
  * Added optional buffer input for provider decoders. Built-in DER key
    decoders can use caller-owned input buffers, and RSA SubjectPublicKeyInfo
-   decoding can reuse inspected payload boundaries. RSA key-type and metadata
+   and PKCS#8 DER decoding can reuse inspected payload boundaries. RSA key-type and metadata
    processing also avoid repeated lookups and temporary allocations.
 
    *Shane Lontis*

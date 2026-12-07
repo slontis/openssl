@@ -627,6 +627,28 @@ static int inspect(const unsigned char *der,
     return inspect_d2i(der, (long)(envelope->end - der), envelope->kind, container);
 }
 
+/**
+ * @brief Reuse simple RSA framing only when no algorithm restrictions are lost.
+ *
+ * @param der beginning of the inspected container
+ * @param container inspected algorithm and payload boundaries
+ * @returns the reusable payload range, or a zero-length range for other containers.
+ */
+static OSSL_DECODER_PAYLOAD get_payload(const unsigned char *der,
+    const struct key_container *container)
+{
+    OSSL_DECODER_PAYLOAD payload = { 0, 0 };
+
+    if (container->storage == STORAGE_ALGORITHM_IDENTIFIER
+        && OBJ_obj2nid(container->alg->algorithm) == EVP_PKEY_RSA
+        && (container->alg->parameter == NULL
+            || container->alg->parameter->type == V_ASN1_NULL)) {
+        payload.offset = (size_t)(container->key_bytes - der);
+        payload.length = container->key_len;
+    }
+    return payload;
+}
+
 /** @brief BIO_gets() result for a source without line-reading support. */
 #define GETS_UNSUPPORTED (-2)
 
@@ -732,6 +754,7 @@ int ossl_decoder_try_read_pem_direct(BIO *in, int selection,
     BIO *limited = NULL;
     struct key_container container = { 0 };
     struct key_envelope envelope;
+    OSSL_DECODER_PAYLOAD payload;
     unsigned char *der = NULL;
     char *label = NULL, *header = NULL;
     EVP_PKEY *key = NULL;
@@ -772,11 +795,12 @@ int ossl_decoder_try_read_pem_direct(BIO *in, int selection,
         || envelope.end != der + derlen || envelope.kind != expected
         || !inspect(der, &envelope, &container))
         goto end;
-    ret = ossl_decoder_try_decode_direct(libctx, propq, container.alg,
+    payload = get_payload(der, &container);
+    ret = try_decode(libctx, propq, container.alg,
         der, (size_t)derlen,
         private ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY,
         envelope.kind == CONTAINER_SPKI ? "SubjectPublicKeyInfo" : "PrivateKeyInfo",
-        NULL, &key);
+        NULL, &key, payload.offset, payload.length);
     if (ret == 1) {
         EVP_PKEY_free(*out);
         *out = key;
@@ -809,7 +833,7 @@ static int read_der(EVP_PKEY **out, const unsigned char **in, long len,
     struct key_envelope envelope;
     EVP_PKEY *key = NULL;
     long total;
-    size_t payload_offset = 0, payload_length = 0;
+    OSSL_DECODER_PAYLOAD payload;
     int ret = OSSL_DECODER_DIRECT_FALLBACK, marked;
 
     if (in == NULL || *in == NULL || len <= 0 || len > INT_MAX)
@@ -826,18 +850,11 @@ static int read_der(EVP_PKEY **out, const unsigned char **in, long len,
     ret = 0;
     if (!inspect(*in, &envelope, &container))
         goto end;
-    /* Reuse simple RSA framing only when no algorithm restrictions are lost. */
-    if (container.storage == STORAGE_ALGORITHM_IDENTIFIER
-        && OBJ_obj2nid(container.alg->algorithm) == EVP_PKEY_RSA
-        && (container.alg->parameter == NULL
-            || container.alg->parameter->type == V_ASN1_NULL)) {
-        payload_offset = (size_t)(container.key_bytes - *in);
-        payload_length = container.key_len;
-    }
+    payload = get_payload(*in, &container);
     ret = try_decode(libctx, propq, container.alg, *in, total,
         kind == CONTAINER_SPKI ? EVP_PKEY_PUBLIC_KEY : EVP_PKEY_KEYPAIR,
         kind == CONTAINER_SPKI ? "SubjectPublicKeyInfo" : "PrivateKeyInfo",
-        keytype, &key, payload_offset, payload_length);
+        keytype, &key, payload.offset, payload.length);
     if (ret == 1) {
         EVP_PKEY_free(*out);
         *out = key;

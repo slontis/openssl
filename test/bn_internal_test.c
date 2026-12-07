@@ -1,5 +1,5 @@
 /*
- * Copyright 1995-2021 The OpenSSL Project Authors. All Rights Reserved.
+ * Copyright 1995-2026 The OpenSSL Project Authors. All Rights Reserved.
  *
  * Licensed under the Apache License 2.0 (the "License").  You may not use
  * this file except in compliance with the License.  You can obtain a copy
@@ -8,6 +8,7 @@
  */
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -86,11 +87,54 @@ err:
     return ret;
 }
 
+static int test_bn_check_bit_length(int index)
+{
+    BIGNUM *a = NULL, *value = NULL;
+    int bit, bits, pattern, expected, ok = 0;
+
+    if (!TEST_ptr(a = BN_new()) || !TEST_ptr(value = BN_new()))
+        goto end;
+    if ((index & 1) != 0)
+        BN_set_flags(a, BN_FLG_CONSTTIME);
+    if (!TEST_true(ossl_bn_check_bit_length(a, 0))
+        || !TEST_false(ossl_bn_check_bit_length(a, -1)))
+        goto end;
+    for (bit = 0; bit <= 3 * BN_BITS2 + 1; bit++) {
+        for (pattern = 0; pattern < 2; pattern++) {
+            BN_zero(value);
+            if (bit != 0
+                && (!TEST_true(BN_set_bit(value, pattern == 0 ? bit - 1 : bit))
+                    || (pattern != 0 && !TEST_true(BN_sub_word(value, 1)))))
+                goto end;
+            BN_set_negative(a, 0);
+            /* Leave nonzero unused limbs after copying the shorter value. */
+            if (!TEST_true(BN_set_bit(a, 8 * BN_BITS2))
+                || !TEST_true(BN_sub_word(a, 1))
+                || !TEST_ptr(BN_copy(a, value)))
+                goto end;
+            BN_set_negative(a, (index & 2) != 0);
+            expected = BN_num_bits(a);
+            for (bits = -1; bits <= 4 * BN_BITS2 + 1; bits++) {
+                if (!TEST_int_eq(ossl_bn_check_bit_length(a, bits), expected <= bits))
+                    goto end;
+            }
+            if (!TEST_true(ossl_bn_check_bit_length(a, INT_MAX)))
+                goto end;
+        }
+    }
+    ok = 1;
+end:
+    BN_free(a);
+    BN_free(value);
+    return ok;
+}
+
 int setup_tests(void)
 {
     if (!TEST_ptr(ctx = BN_CTX_new()))
         return 0;
 
+    ADD_ALL_TESTS(test_bn_check_bit_length, 4);
     ADD_TEST(test_is_prime_enhanced);
     ADD_ALL_TESTS(test_is_composite_enhanced, (int)OSSL_NELEM(composites));
     ADD_TEST(test_bn_small_factors);

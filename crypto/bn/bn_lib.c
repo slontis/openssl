@@ -194,6 +194,24 @@ int BN_num_bits(const BIGNUM *a)
     return ((i * BN_BITS2) + BN_num_bits_word(a->d[i]));
 }
 
+int ossl_bn_check_bit_length(const BIGNUM *a, int bits)
+{
+    BN_ULONG excess = 0, mask;
+    int i;
+
+    if (bits < 0)
+        return 0;
+    if ((a->flags & BN_FLG_CONSTTIME) == 0)
+        return BN_num_bits(a) <= bits;
+    bn_check_top(a);
+    mask = BN_MASK2 << (bits % BN_BITS2);
+    for (i = bits / BN_BITS2; i < a->dmax; i++) {
+        excess |= a->d[i] & mask & constant_time_lt_bn(i, a->top);
+        mask = BN_MASK2;
+    }
+    return (int)(constant_time_is_zero_bn(excess) & 1);
+}
+
 static void bn_free_d(BIGNUM *a, int clear)
 {
     if (BN_get_flags(a, BN_FLG_SECURE))

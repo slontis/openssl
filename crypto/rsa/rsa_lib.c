@@ -872,33 +872,37 @@ int ossl_rsa_get0_all_params(RSA *r, STACK_OF(BIGNUM_const) *primes,
     return 1;
 }
 
-#define safe_BN_num_bits(_k_) (((_k_) == NULL) ? 0 : BN_num_bits((_k_)))
+static int rsa_component_fits(const BIGNUM *component, int bits)
+{
+    return component == NULL || ossl_bn_check_bit_length(component, bits);
+}
+
 int ossl_rsa_check_factors(RSA *r)
 {
-    int n = safe_BN_num_bits(r->n);
+    int n = r->n == NULL ? 0 : BN_num_bits(r->n);
 #ifndef FIPS_MODULE
     int i, pnum;
     RSA_PRIME_INFO *pinfo;
 #endif
 
-    if (safe_BN_num_bits(r->d) > n)
+    if (!rsa_component_fits(r->d, n))
         return 0;
     /* Match ossl_rsa_get0_all_params(): no p means no CRT parameters. */
     if (r->p == NULL)
         return 1;
-    if (safe_BN_num_bits(r->dmp1) > n
-        || safe_BN_num_bits(r->dmq1) > n
-        || safe_BN_num_bits(r->p) > n
-        || safe_BN_num_bits(r->q) > n
-        || safe_BN_num_bits(r->iqmp) > n)
+    if (!rsa_component_fits(r->dmp1, n)
+        || !rsa_component_fits(r->dmq1, n)
+        || !rsa_component_fits(r->p, n)
+        || !rsa_component_fits(r->q, n)
+        || !rsa_component_fits(r->iqmp, n))
         return 0;
 #ifndef FIPS_MODULE
     pnum = RSA_get_multi_prime_extra_count(r);
     for (i = 0; i < pnum; i++) {
         pinfo = sk_RSA_PRIME_INFO_value(r->prime_infos, i);
-        if (safe_BN_num_bits(pinfo->d) > n
-            || safe_BN_num_bits(pinfo->r) > n
-            || safe_BN_num_bits(pinfo->t) > n)
+        if (!rsa_component_fits(pinfo->d, n)
+            || !rsa_component_fits(pinfo->r, n)
+            || !rsa_component_fits(pinfo->t, n))
             return 0;
     }
 #endif

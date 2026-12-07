@@ -34,6 +34,20 @@ int bn_get_top(const BIGNUM *a);
 
 int bn_get_dmax(const BIGNUM *a);
 
+/**
+ * @brief Check whether a BIGNUM magnitude fits within a public bit-length limit.
+ *
+ * For constant-time inputs, scan all allocated limbs at or above the limit,
+ * masking out unused limbs. The loop bounds depend only on the public limit
+ * and allocation size, just as BN_num_bits() exposes the allocation size.
+ * Unlike BN_num_bits(), no exact private bit length needs to be calculated.
+ *
+ * @param a BIGNUM to check, with the sign ignored
+ * @param bits public maximum bit length
+ * @returns 1 if the magnitude fits, or 0 if it exceeds the limit or bits is negative.
+ */
+int ossl_bn_check_bit_length(const BIGNUM *a, int bits);
+
 /* Set all words to zero */
 void bn_set_all_zero(BIGNUM *a);
 
